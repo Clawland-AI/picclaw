@@ -12,17 +12,24 @@ import (
 // It exposes endpoints for health checks, sensor data ingestion,
 // and command reception from the upstream Fleet Manager.
 type Server struct {
-	config Config
-	mux    *http.ServeMux
-	start  time.Time
+	config     Config
+	mux        *http.ServeMux
+	start      time.Time
+	messageBus *bus.MessageBus
 }
 
 // NewServer creates a new Edge API Server.
 func NewServer(cfg Config) *Server {
+	return NewServerWithBus(cfg, nil)
+}
+
+// NewServerWithBus creates a new Edge API Server with an optional message bus.
+func NewServerWithBus(cfg Config, msgBus *bus.MessageBus) *Server {
 	s := &Server{
-		config: cfg,
-		mux:    http.NewServeMux(),
-		start:  time.Now(),
+		config:     cfg,
+		mux:        http.NewServeMux(),
+		start:      time.Now(),
+		messageBus: msgBus,
 	}
 	s.routes()
 	return s
@@ -30,8 +37,12 @@ func NewServer(cfg Config) *Server {
 
 func (s *Server) routes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
+	s.mux.HandleFunc("GET /api/health", s.handleHealth)
+	s.mux.HandleFunc("GET /api/status", s.handleStatus)
 	s.mux.HandleFunc("GET /api/v1/status", s.handleStatus)
+	s.mux.HandleFunc("POST /api/command", s.handleCommand)
 	s.mux.HandleFunc("POST /api/v1/command", s.handleCommand)
+	s.mux.HandleFunc("POST /api/message", s.handleMessage)
 }
 
 // Start begins listening on the configured port.
