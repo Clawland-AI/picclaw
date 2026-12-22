@@ -7,6 +7,11 @@ import "time"
 
 // Config holds the Edge API Server configuration.
 type Config struct {
+	Host string `json:"host"`
+
+	// APIToken authenticates incoming operators separately from the Fleet token.
+	APIToken string `json:"api_token,omitempty"`
+
 	// Enabled activates the Edge API Server.
 	Enabled bool `json:"enabled"`
 
@@ -38,6 +43,7 @@ type CloudConfig struct {
 // DefaultConfig returns a Config with sensible defaults.
 func DefaultConfig() Config {
 	return Config{
+		Host:     "127.0.0.1",
 		Enabled:  false,
 		Port:     9090,
 		NodeID:   "",

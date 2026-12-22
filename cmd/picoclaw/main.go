@@ -579,6 +579,8 @@ func gatewayCmd() {
 	if cfg.Edge.Enabled {
 		edgeCfg := edge.Config{
 			Enabled:  true,
+			APIToken: cfg.Edge.APIToken,
+			Host:     cfg.Edge.Host,
 			Port:     cfg.Edge.Port,
 			NodeID:   cfg.Edge.NodeID,
 			NodeName: cfg.Edge.NodeName,
@@ -588,8 +590,9 @@ func gatewayCmd() {
 				Token:             cfg.Edge.CloudToken,
 			},
 		}
-		edgeServer = edge.NewServer(edgeCfg)
+		edgeServer = edge.NewServerWithBus(edgeCfg, msgBus)
 		edgeReporter = edge.NewReporter(edgeCfg)
+		msgBus.RegisterHandler(edge.CommandChannel, edgeReporter.QueueCommand)
 
 		// Wire gene engine into edge reporter for heartbeat stats
 		if geneEngine != nil {
@@ -672,6 +675,13 @@ func gatewayCmd() {
 		fmt.Printf("Error starting channels: %v\n", err)
 	}
 
+	if edgeServer != nil {
+		// One-way messages have no chat channel consuming outbound responses.
+		msgBus.RegisterHandler(edge.MessageChannel, func(m bus.InboundMessage) error {
+			_, err := agentLoop.ProcessDirectWithChannel(ctx, m.Content, m.SessionKey, m.Channel, m.ChatID)
+			return err
+		})
+	}
 	go agentLoop.Run(ctx)
 
 	sigChan := make(chan os.Signal, 1)

@@ -94,12 +94,14 @@
     "port": 18790
   },
   "edge": {
+    "host": "127.0.0.1",
     "enabled": false,
     "port": 9090,
     "node_id": "",
     "node_name": "picclaw-edge",
     "cloud_endpoint": "http://localhost:8080",
     "cloud_token": "",
+    "api_token": "",
     "heartbeat_seconds": 30
   },
   "gene": {

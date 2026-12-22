@@ -14,6 +14,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/sipeed/picoclaw/pkg/bus"
@@ -36,7 +37,7 @@ type AgentLoop struct {
 	sessions       *session.SessionManager
 	contextBuilder *ContextBuilder
 	tools          *tools.ToolRegistry
-	running        bool
+	running        atomic.Bool
 	summarizing    sync.Map      // Tracks which sessions are currently being summarized
 	geneEngine     *gene.Engine  // Gene Evolution engine (optional)
 }
@@ -103,15 +104,14 @@ func NewAgentLoop(cfg *config.Config, msgBus *bus.MessageBus, provider providers
 		sessions:       sessionsManager,
 		contextBuilder: contextBuilder,
 		tools:          toolsRegistry,
-		running:        false,
 		summarizing:    sync.Map{},
 	}
 }
 
 func (al *AgentLoop) Run(ctx context.Context) error {
-	al.running = true
+	al.running.Store(true)
 
-	for al.running {
+	for al.running.Load() {
 		select {
 		case <-ctx.Done():
 			return nil
@@ -121,6 +121,14 @@ func (al *AgentLoop) Run(ctx context.Context) error {
 				continue
 			}
 
+			// Dispatch registered channels on the existing consumer. A second
+			// consumer would race the agent for unrelated chat messages.
+			if handle, found := al.bus.GetHandler(msg.Channel); found {
+				if err := handle(msg); err != nil {
+					logger.ErrorCF("agent", "Inbound handler failed", map[string]interface{}{"channel": msg.Channel})
+				}
+				continue
+			}
 			response, err := al.processMessage(ctx, msg)
 			if err != nil {
 				response = fmt.Sprintf("Error processing message: %v", err)
@@ -140,7 +148,7 @@ func (al *AgentLoop) Run(ctx context.Context) error {
 }
 
 func (al *AgentLoop) Stop() {
-	al.running = false
+	al.running.Store(false)
 }
 
 func (al *AgentLoop) RegisterTool(tool tools.Tool) {

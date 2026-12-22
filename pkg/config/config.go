@@ -22,6 +22,8 @@ type Config struct {
 
 // EdgeConfig holds edge API server and fleet reporter settings.
 type EdgeConfig struct {
+	Host             string `json:"host" env:"PICOCLAW_EDGE_HOST"`
+	APIToken         string `json:"api_token,omitempty" env:"PICOCLAW_EDGE_API_TOKEN"`
 	Enabled           bool   `json:"enabled" env:"PICOCLAW_EDGE_ENABLED"`
 	Port              int    `json:"port" env:"PICOCLAW_EDGE_PORT"`
 	NodeID            string `json:"node_id" env:"PICOCLAW_EDGE_NODE_ID"`
@@ -218,6 +220,7 @@ func DefaultConfig() *Config {
 			},
 		},
 		Edge: EdgeConfig{
+			Host:             "127.0.0.1",
 			Enabled:          false,
 			Port:             9090,
 			NodeID:           "",

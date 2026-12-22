@@ -10,6 +10,7 @@ type MessageBus struct {
 	outbound chan OutboundMessage
 	handlers map[string]MessageHandler
 	mu       sync.RWMutex
+	closed   bool
 }
 
 func NewMessageBus() *MessageBus {
@@ -22,6 +23,21 @@ func NewMessageBus() *MessageBus {
 
 func (mb *MessageBus) PublishInbound(msg InboundMessage) {
 	mb.inbound <- msg
+}
+
+// TryPublishInbound makes admission a single operation without a waiting sender.
+func (mb *MessageBus) TryPublishInbound(msg InboundMessage) bool {
+	mb.mu.RLock()
+	defer mb.mu.RUnlock()
+	if mb.closed {
+		return false
+	}
+	select {
+	case mb.inbound <- msg:
+		return true
+	default:
+		return false
+	}
 }
 
 func (mb *MessageBus) ConsumeInbound(ctx context.Context) (InboundMessage, bool) {
@@ -60,6 +76,12 @@ func (mb *MessageBus) GetHandler(channel string) (MessageHandler, bool) {
 }
 
 func (mb *MessageBus) Close() {
+	mb.mu.Lock()
+	defer mb.mu.Unlock()
+	if mb.closed {
+		return
+	}
+	mb.closed = true
 	close(mb.inbound)
 	close(mb.outbound)
 }
