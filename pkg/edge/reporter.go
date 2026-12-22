@@ -6,7 +6,10 @@ import (
 	"fmt"
 	"log"
 	"net/http"
+	"strings"
 	"time"
+
+	"github.com/sipeed/picoclaw/pkg/bus"
 )
 
 // GeneStatsProvider is an interface satisfied by the gene.Engine
@@ -19,17 +22,25 @@ type GeneStatsProvider interface {
 // Reporter periodically sends heartbeat and event reports
 // to the upstream Fleet Manager (L2 NanoClaw or L3 MoltClaw).
 type Reporter struct {
-	config        Config
-	client        *http.Client
-	stopCh        chan struct{}
-	geneProvider  GeneStatsProvider
+	config       Config
+	client       *http.Client
+	stopCh       chan struct{}
+	commands     chan command
+	geneProvider GeneStatsProvider
 }
 
 // NewReporter creates a new Edge Reporter.
 func NewReporter(cfg Config) *Reporter {
+	if cfg.Cloud.HeartbeatInterval <= 0 {
+		cfg.Cloud.HeartbeatInterval = DefaultConfig().Cloud.HeartbeatInterval
+	}
 	return &Reporter{
-		config: cfg,
-		client: &http.Client{Timeout: 10 * time.Second},
+		commands: make(chan command),
+		config:   cfg,
+		client: &http.Client{
+			Timeout:       10 * time.Second,
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+		},
 		stopCh: make(chan struct{}),
 	}
 }
@@ -47,6 +58,8 @@ func (r *Reporter) StartHeartbeat() {
 
 	for {
 		select {
+		case cmd := <-r.commands:
+			r.apply(cmd, ticker)
 		case <-ticker.C:
 			r.sendHeartbeat()
 		case <-r.stopCh:
@@ -127,7 +140,7 @@ func (r *Reporter) post(path string, payload any) error {
 		return fmt.Errorf("marshal: %w", err)
 	}
 
-	url := r.config.Cloud.Endpoint + path
+	url := strings.TrimRight(r.config.Cloud.Endpoint, "/") + path
 	req, err := http.NewRequest("POST", url, bytes.NewReader(body))
 	if err != nil {
 		return fmt.Errorf("request: %w", err)
@@ -147,4 +160,50 @@ func (r *Reporter) post(path string, payload any) error {
 		return fmt.Errorf("post %s: status %d", path, resp.StatusCode)
 	}
 	return nil
+}
+
+// QueueCommand runs on the gateway's sole inbound consumer. The reporter
+// owns the ticker and serializes command execution with heartbeat delivery.
+func (r *Reporter) QueueCommand(m bus.InboundMessage) error {
+	var c command
+	if err := json.Unmarshal([]byte(m.Content), &c); err != nil {
+		return err
+	}
+	received, err := time.Parse(time.RFC3339Nano, m.Metadata["received"])
+	if err != nil {
+		return err
+	}
+	c.deadline = received.Add(time.Duration(c.Timeout) * time.Second)
+	select {
+	case r.commands <- c:
+		return nil
+	case <-r.stopCh:
+		return fmt.Errorf("reporter stopped")
+	}
+}
+
+func (r *Reporter) apply(c command, ticker *time.Ticker) {
+	start := time.Now()
+	status := "completed"
+	interval := c.Payload.Params.Interval
+	if !start.Before(c.deadline) {
+		status = "timeout"
+	} else if !c.supported() {
+		status = "failed"
+	} else {
+		ticker.Reset(time.Duration(interval) * time.Second)
+	}
+	result := map[string]any{"command_id": c.ID, "node_id": r.config.NodeID, "status": status, "duration_ms": time.Since(start).Milliseconds()}
+	if status == "completed" {
+		result["result"] = map[string]int{"interval": interval}
+	}
+	// The request cannot select the network destination or redirect the Fleet token.
+	if c.Callback != "" {
+		if err := r.post(resultPath, result); err != nil {
+			log.Printf("[edge] command callback failed: %v", err)
+		}
+	}
+	if err := r.ReportEvent("command_result", result); err != nil {
+		log.Printf("[edge] command event failed: %v", err)
+	}
 }

@@ -269,19 +269,44 @@ PicoClaw can act as an L1 edge node in a distributed architecture, reporting to 
     "port": 9090,
     "node_id": "dc-rack-a1",
     "node_name": "Datacenter Rack A1",
-    "cloud_endpoint": "http://nanoclaw:8080",
+    "host": "127.0.0.1",
+    "cloud_endpoint": "https://fleet.example",
     "cloud_token": "...",
     "heartbeat_seconds": 30
   }
 }
 ```
 
-When enabled, PicoClaw exposes:
-- `GET /healthz` — Health check
-- `GET /api/v1/status` — Node status
-- `POST /api/v1/command` — Receive commands from fleet
+Set `PICOCLAW_EDGE_API_TOKEN` (or `edge.api_token`) separately from the outbound
+`cloud_token`. Incoming requests use `Authorization: Bearer <api_token>`.
+Only trusted operators should have this token because messages reach the
+agent and its configured tools. The listener now defaults to loopback.
+Use a TLS reverse proxy for remote access. Existing v1 clients must add auth.
 
-And periodically sends heartbeats (including gene stats) to the configured fleet manager.
+| Route | Behavior |
+|---|---|
+| GET /api/health or /healthz | Public liveness |
+| GET /api/status | Authenticated node status |
+| POST /api/message | One-way agent input, e.g. `{"chat_id":"ops","content":"Report status"}` |
+| POST /api/command | Queue the monitoring command below |
+
+Status and both POST routes also accept the `/api/v1` prefix. Missing configuration
+or a full inbox returns 503. A 202 confirms one enqueue, with no deduplication
+across retries. Use a distinct command ID per operation.
+
+```json
+{"command_id":"cmd-42","type":"exec","timeout_seconds":60,
+ "payload":{"action":"increase_monitoring_frequency","params":{"interval":10}},
+ "callback_url":"https://fleet.example/fleet/command-result"}
+```
+
+This command sets the running node's Fleet heartbeat period (1–86400 seconds)
+until restart. The queue deadline defaults to 60 seconds. Unsupported commands
+return 422. Only the configured Fleet endpoint plus `/fleet/command-result` is
+allowed as an optional callback. The reporter sends the command ID, node ID,
+status and applied interval there and emits a `command_result` event.
+Expired commands report timeout without changing the ticker. Delivery failures
+are logged, with no durable retries. Fleet redirects are disabled.
 
 ## Skills (6 built-in)
 
